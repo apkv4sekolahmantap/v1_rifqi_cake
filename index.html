@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#D92632">
+<title>Rifqi Cake</title>
+<link rel="manifest" href="manifest.json">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0}
+body{font:500 15px 'Plus Jakarta Sans',sans-serif;background:#F8F9FA;color:#1E293B;padding-bottom:96px}
+main{max-width:960px;margin:auto;padding:16px}
+.hero{background:linear-gradient(135deg,#D92632,#B01E28);color:#fff;border-radius:16px;padding:24px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.card{background:#fff;border-radius:16px;padding:12px;box-shadow:0 2px 8px #0000000f;margin-bottom:12px}
+.card img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px}
+button,.btn{font:700 14px inherit;min-height:48px;border:0;border-radius:12px;padding:0 16px;background:#D92632;color:#fff;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;margin:4px 4px 0 0}
+button.alt,.btn.alt{background:#fff;color:#D92632;border:1px solid #D92632}
+button:disabled{opacity:.4}
+input,select{width:100%;height:48px;border:1px solid #E2E8F0;border-radius:10px;padding:0 12px;margin:6px 0;font:inherit}
+.bar{position:fixed;left:12px;right:12px;bottom:12px;height:56px}
+.no{font-size:56px;font-weight:800;color:#D92632}
+#qr{display:flex;justify-content:center;padding:12px;background:#fff}
+@media print{button,.btn{display:none}}
+</style>
+</head>
+<body>
+<main id="app">Memuat…</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="js/config.js"></script>
+<script>
+const $=s=>document.querySelector(s), app=$('#app'), q=new URLSearchParams(location.search);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const rp=n=>'Rp '+Number(n).toLocaleString('id-ID');
+const get=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+const set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let menu=get('menu'), cart={}, token=get('token'), orders=[], timer, pid;
+
+async function api(action,data){
+  const r=await (await fetch(GAS_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,data,token})})).json();
+  if(!r.success){ if(r.message==='SESI'){token=null;set('token',null);login()} throw Error(r.message) }
+  return r.data;
+}
+const show=h=>app.innerHTML=h;
+
+// ---- Pelanggan ----
+function drawMenu(){
+  if(!menu) return;
+  const t=menu.toko, items=Object.values(cart);
+  const total=Object.entries(cart).reduce((a,[id,n])=>a+n*(menu.produk.find(p=>p.ID_Produk==id)?.Harga||0),0);
+  show(`<div class="hero"><h1>${esc(t.Nama_Toko)}</h1><p>${esc(t.Tagline)}</p></div><div class="grid">${menu.produk.map(p=>{
+    const n=cart[p.ID_Produk]||0, habis=p.Status_Stok!=='Tersedia';
+    return `<div class="card">${p.Foto_URL?`<img loading="lazy" alt="" src="${esc(p.Foto_URL)}">`:''}<b>${esc(p.Nama_Menu)}</b><p>${rp(p.Harga)}</p>
+    ${habis?'<button disabled>Habis</button>':n?`<button class="alt" onclick="qty('${esc(p.ID_Produk)}',-1)">−</button> ${n} <button onclick="qty('${esc(p.ID_Produk)}',1)">+</button>`:`<button onclick="qty('${esc(p.ID_Produk)}',1)">Tambah</button>`}</div>`}).join('')}</div>
+    ${items.length?`<button class="bar" onclick="checkout(${total})">Lihat Keranjang • ${rp(total)}</button>`:''}`);
+}
+function qty(id,d){cart[id]=Math.max(0,(cart[id]||0)+d);if(!cart[id])delete cart[id];pid=null;drawMenu()}
+function checkout(total){
+  show(`<div class="card"><h2>Total ${rp(total)}</h2><input id="nama" placeholder="Nama Pemesan" maxlength="40"><input id="wa" inputmode="tel" placeholder="No. WhatsApp (08…)">
+  <select id="met"><option>QRIS</option><option value="Transfer">Transfer Bank</option></select>
+  <button onclick="kirim(this)">Kirim Pesanan</button><button class="alt" onclick="drawMenu()">Kembali</button></div>`);
+}
+async function kirim(b){
+  b.disabled=true;b.textContent='Mengirim…';
+  pid=pid||crypto.randomUUID();
+  try{
+    const o=await api('order',{id:pid,nama:$('#nama').value,wa:$('#wa').value,metode:$('#met').value,items:Object.entries(cart).map(([id,q])=>({id,q}))});
+    cart={};pid=null;set('last',o.id);location.search='?nota='+o.id;
+  }catch(e){alert(e.message);b.disabled=false;b.textContent='Kirim Pesanan'}
+}
+function crc(s){let c=0xFFFF;for(const ch of s){c^=ch.charCodeAt(0)<<8;for(let i=0;i<8;i++)c=(c&0x8000?(c<<1)^0x1021:c<<1)&0xFFFF}return c.toString(16).toUpperCase().padStart(4,'0')}
+function qris(s,n){
+  s=s.trim().slice(0,-4).replace('010211','010212');
+  const i=s.lastIndexOf('5802ID'), v=String(n);
+  if(i<0)return null;
+  s=s.slice(0,i)+'54'+String(v.length).padStart(2,'0')+v+s.slice(i);
+  return s+crc(s);
+}
+let seen='';
+async function nota(){
+  try{
+    const o=await api('status',{id:q.get('nota')}), lunas=o.bayar==='Lunas', key=o.bayar+o.status;
+    if(key!==seen&&menu){
+      seen=key;
+      show(`<div class="card" style="text-align:center"><p>${esc(menu.toko.Nama_Toko)}</p><div class="no">${esc(o.no)}</div>
+      <h3>${lunas?'LUNAS • '+esc(o.status):'Menunggu Bayar'}</h3><p>${esc(o.nama)} • ${new Date(o.waktu).toLocaleString('id-ID')}</p>
+      ${o.items.map(i=>`<p>${i.q}× ${esc(i.n)} — ${rp(i.q*i.h)}</p>`).join('')}<h2>${rp(o.total)}</h2>
+      ${lunas?'<button onclick="print()">Simpan PDF</button>':o.metode==='QRIS'?'<div id="qr"></div>':`<p>${esc(menu.toko.Info_Rekening)}</p>`}
+      ${lunas?'':'<p>Tunjukkan bukti bayar ke kasir.</p>'}<a class="btn alt" href="./">Pesan lagi</a></div>`);
+      if(!lunas&&o.metode==='QRIS'){const s=menu.toko.String_QRIS_Statis&&qris(menu.toko.String_QRIS_Statis,o.total);
+        s?new QRCode($('#qr'),{text:s,width:240,height:240,correctLevel:QRCode.CorrectLevel.M}):$('#qr').textContent='QRIS belum diatur, bayar di kasir.'}
+    }
+    if(o.status==='Selesai')return;
+  }catch(e){if(!seen)show(esc(e.message))}
+  setTimeout(nota,document.hidden?30000:10000);
+}
+
+// ---- Kasir ----
+function login(){
+  clearInterval(timer);
+  show(`<div class="card"><h2>Login</h2><select id="role"><option value="kasir">Kasir</option><option value="admin">Admin</option></select><input id="pin" type="password" inputmode="numeric" placeholder="PIN"><button onclick="masuk(this)">Masuk</button></div>`);
+}
+async function masuk(b){
+  b.disabled=true;
+  try{token=(await api('login',{role:$('#role').value,pin:$('#pin').value})).token;set('token',token);kasir()}
+  catch(e){alert(e.message);b.disabled=false}
+}
+let tab='Menunggu', busy=0;
+const grup=o=>o.bayar!=='Lunas'?'Menunggu':o.status;
+function kasir(){
+  orders=get('orders')||[];drawKasir();muat();
+  clearInterval(timer);timer=setInterval(()=>document.hidden||muat(),8000);
+}
+async function muat(){
+  if(busy)return;
+  try{const d=await api('list');if(!busy&&tab!=='Stok'){orders=d;set('orders',d);drawKasir()}}catch(e){}
+}
+function drawKasir(){
+  const tabs=['Menunggu','Diproses','Siap','Stok'];
+  const body=tab==='Stok'?(menu?.produk||[]).map(p=>`<div class="card">${esc(p.Nama_Menu)} <button class="${p.Status_Stok==='Tersedia'?'':'alt'}" onclick="stok('${esc(p.ID_Produk)}')">${esc(p.Status_Stok)}</button></div>`).join('')
+  :orders.filter(o=>grup(o)===tab).map(o=>{
+    const link=location.origin+location.pathname+'?nota='+o.id;
+    const teks=encodeURIComponent(`Halo ${o.nama}, pesanan ${o.no} total ${rp(o.total)}. Nota: ${link}`);
+    const next={Menunggu:'Lunas',Diproses:'Siap',Siap:'Selesai'}[tab];
+    return `<div class="card"><div class="no">${esc(o.no)}</div><b>${esc(o.nama)}</b> • ${esc(o.metode)}<p>${o.items.map(i=>i.q+'× '+esc(i.n)).join(', ')}</p><b>${rp(o.total)}</b><br>
+    <button onclick="ubah('${o.id}','${next}')">${next}</button>
+    ${tab==='Siap'?`<button class="alt" onclick="panggil('${o.id}')">Panggil</button>`:''}
+    ${o.bayar==='Lunas'?`<a class="btn alt" target="_blank" href="https://wa.me/${esc(o.wa)}?text=${teks}">Nota WA</a><a class="btn alt" target="_blank" href="${link}">Cetak</a>`:''}</div>`}).join('')||'<p>Belum ada pesanan.</p>';
+  show(tabs.map(t=>`<button class="${t===tab?'':'alt'}" onclick="tab='${t}';drawKasir();muat()">${t}${t==='Stok'?'':' ('+orders.filter(o=>grup(o)===t).length+')'}</button>`).join('')+`<div style="margin-top:12px">${body}</div>`);
+}
+async function ubah(id,ke){
+  const o=orders.find(x=>x.id===id), lama={...o};
+  ke==='Lunas'?o.bayar='Lunas':o.status=ke;
+  orders=orders.filter(x=>x.status!=='Selesai');busy++;drawKasir();
+  try{await api('ubah',{id,ke})}catch(e){Object.assign(o,lama);if(!orders.includes(o))orders.push(o);alert(e.message)}
+  busy--;drawKasir();
+}
+async function stok(id){
+  const p=menu.produk.find(x=>x.ID_Produk==id), lama=p.Status_Stok;
+  p.Status_Stok=lama==='Tersedia'?'Habis':'Tersedia';drawKasir();
+  try{await api('stok',{id,tersedia:p.Status_Stok==='Tersedia'})}catch(e){p.Status_Stok=lama;drawKasir();alert(e.message)}
+}
+function panggil(id){
+  const o=orders.find(x=>x.id===id), u=new SpeechSynthesisUtterance(`Nomor antrian ${o.no}, atas nama ${o.nama}, silakan menuju kasir`);
+  u.lang='id-ID';speechSynthesis.cancel();speechSynthesis.speak(u);
+}
+
+// ---- Mulai: tampilkan cache dulu, lalu segarkan ----
+const mode=q.has('kasir')?'kasir':q.has('nota')?'nota':'menu';
+if(mode==='menu')drawMenu();
+if(mode==='kasir')token?kasir():login();
+const fresh=api('menu').then(d=>{menu=d;set('menu',d);if(mode==='menu'&&!$('#nama'))drawMenu()}).catch(()=>{if(!menu&&mode==='menu')show('Gagal memuat. Periksa sinyal dan GAS_URL.')});
+if(mode==='nota')menu?nota():fresh.then(nota);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
